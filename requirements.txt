@@ -1,0 +1,8 @@
+anthropic>=2.21,<3
+pydantic>=2.7
+requests>=2.31
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+fastapi>=0.110
+jinja2>=3.1
+uvicorn>=0.29

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Investment head · Anchorline pilot{% endblock %}
+{% block body %}
+<div class="cards">
+  <div class="card"><div class="label">Equity</div><div class="value">{{ s.equity|money }}</div><div class="muted small">{{ s.return_pct|pct }} since start</div></div>
+  <div class="card"><div class="label">Cash</div><div class="value">{{ s.cash|money }}</div></div>
+  <div class="card"><div class="label">Realised P&amp;L</div><div class="value {{ 'up' if s.realised_pnl >= 0 else 'down' }}">{{ s.realised_pnl|signed }}</div></div>
+  <div class="card"><div class="label">Completed / open</div><div class="value">{{ s.closed }} / {{ s.open }}</div><div class="muted small">minimum {{ min_trades }} completed</div></div>
+  <div class="card"><div class="label">Win rate</div><div class="value">{{ '%.0f%%'|format(s.win_rate) if s.win_rate is not none else '—' }}</div></div>
+  <div class="card"><div class="label">Cost to date</div><div class="value">{{ s.total_cost|money }}</div></div>
+</div>
+<div class="panel"><h2>Portfolio value</h2>
+  <div class="chart" data-chart='{{ series }}' data-ref="{{ start }}" data-label="Start $100,000"></div></div>
+
+<div class="panel"><h2>Every trade, with its reason</h2>
+<div style="overflow-x:auto"><table>
+<tr><th>#</th><th>Stock</th><th>Status</th><th class="num">Qty</th><th class="num">Entry</th><th class="num">Exit</th><th class="num">Return</th><th class="num">vs S&amp;P</th><th>News &amp; reason</th></tr>
+{% for t in trades %}<tr>
+  <td>{{ t.id }}</td>
+  <td><b>{{ t.symbol }}</b><br><span class="muted small">{{ t.entry_time|ist }}</span></td>
+  <td><span class="tag">{{ t.status }}</span>{% if t.deadline %}<br><span class="muted small">sell by {{ t.deadline }}</span>{% endif %}</td>
+  <td class="num">{{ '%g'|format(t.qty or 0) }}</td>
+  <td class="num">{{ t.entry_price|money }}</td>
+  <td class="num">{{ t.exit_price|money }}<br><span class="muted small">{{ t.exit_time|ist }}</span></td>
+  <td class="num {{ 'up' if (t.return_pct or 0) >= 0 else 'down' }}">{{ t.return_pct|pct }}<br>{{ t.pnl|signed }}</td>
+  <td class="num">{{ t.benchmark_return_pct|pct }}</td>
+  <td style="min-width:380px"><a href="{{ t.news_url }}" target="_blank" rel="noopener">{{ t.news_headline }}</a>
+     <div class="muted small">{{ t.news_source }} · {{ t.news_publisher }}</div>
+     <div class="small">{{ t.reason }}</div>
+     {% if t.exit_reason %}<div class="small"><b>Exit:</b> {{ t.exit_reason }}</div>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="9" class="muted">No trades yet.</td></tr>{% endfor %}
+</table></div></div>
+
+<div class="panel"><h2>Cost of running the system, by day</h2>
+<table><tr><th>Day</th><th class="num">AI calls</th><th class="num">Tokens</th><th class="num">AI cost</th><th class="num">Infrastructure</th><th class="num">Total</th></tr>
+{% for c in costs %}<tr><td>{{ c.day }}</td><td class="num">{{ c.calls }}</td><td class="num">{{ '{:,}'.format(c.tokens) }}</td><td class="num">{{ c.llm_usd|money }}</td><td class="num">{{ c.infra_usd|money }}</td><td class="num"><b>{{ c.total_usd|money }}</b></td></tr>
+{% else %}<tr><td colspan="6" class="muted">No costs recorded yet.</td></tr>{% endfor %}
+</table></div>
+
+<div class="panel"><h2>Rules in force</h2><pre>{{ rules_text }}</pre>
+<details style="margin-top:10px"><summary>Rule history</summary><table>
+{% for r in rules_history %}<tr><td class="small">{{ r.created_at|ist }}</td><td class="small">{{ r.changed_by }}</td><td class="small">{{ r.summary }}</td></tr>{% endfor %}
+</table></details></div>
+
+<div class="panel"><h2>Source trust (learned from closed trades)</h2>
+<table><tr><th>Source</th><th class="num">Trades</th><th class="num">Avg excess return</th><th class="num">Trust</th></tr>
+{% for t in trust %}<tr><td>{{ t.source_key }}</td><td class="num">{{ t.trades }}</td><td class="num">{{ t.avg_excess_return|pct }}</td><td class="num">{{ '%.2f'|format(t.trust) }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">Every source starts at 0.60; scores move as trades close.</td></tr>{% endfor %}
+</table></div>
+
+<div class="panel"><h2>Emails</h2>
+<table><tr><th>Received</th><th>From</th><th>Subject</th><th>Verified</th><th>What the system did</th></tr>
+{% for m in emails %}<tr><td class="small">{{ m.received_at|ist }}</td><td class="small">{{ m.sender }}</td><td class="small">{{ m.subject }}</td><td>{{ '✓' if m.authorised else '✗' }}</td><td class="small">{{ m.action_summary }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No emails received yet.</td></tr>{% endfor %}
+</table>
+<details style="margin-top:10px"><summary>Sent emails</summary><table>
+{% for m in sent %}<tr><td class="small">{{ m.sent_at|ist }}</td><td class="small">{{ m.kind }}</td><td class="small">{{ m.subject }}</td><td>{{ '✓' if m.ok else '✗ ' ~ (m.error or '') }}</td></tr>{% endfor %}
+</table></details></div>
+
+<div class="panel"><h2>Ideas considered but not traded</h2>
+<table><tr><th>Stock</th><th>Analyst reasoning</th><th class="num">Conf.</th><th>Why not traded</th></tr>
+{% for d in decisions %}<tr><td>{{ d.symbol }}</td><td class="small">{{ d.reason }}</td><td class="num">{{ '%.2f'|format(d.confidence or 0) }}</td><td class="small">{{ d.blocked_by }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">None yet.</td></tr>{% endfor %}
+</table></div>
+
+<div class="panel"><h2>System runs</h2>
+{% for r in runs %}<details><summary>{{ r.started_at|ist }} — {{ '✓ ok' if r.ok else ('✗ error' if r.ok is not none else 'running') }}</summary><pre class="muted">{{ r.log }}</pre></details>{% endfor %}
+</div>
+{% endblock %}

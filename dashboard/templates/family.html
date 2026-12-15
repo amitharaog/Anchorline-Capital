@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ fam.name }} · Anchorline pilot{% endblock %}
+{% block body %}
+<p class="muted small" style="margin-top:16px">Representative view for one family's point of contact. Family:
+{% for f in families %}<a href="/family/{{ f.id }}" style="{{ 'font-weight:700' if f.id == fam.id }}">{{ f.id }}</a> {% endfor %}</p>
+<h2 style="margin:6px 0 0">{{ fam.name }} — your share of the pilot portfolio</h2>
+<div class="cards">
+  <div class="card"><div class="label">Your share</div><div class="value">{{ '%.1f'|format(fam.share_pct) }}%</div><div class="muted small">of the {{ start|money }} pilot pool</div></div>
+  <div class="card"><div class="label">Your value now</div><div class="value">{{ (s.equity * share)|money }}</div><div class="muted small">started at {{ (start * share)|money }}</div></div>
+  <div class="card"><div class="label">Your gain / loss</div><div class="value {{ 'up' if s.pnl >= 0 else 'down' }}">{{ (s.pnl * share)|signed }}</div><div class="muted small">{{ s.return_pct|pct }}</div></div>
+</div>
+<div class="panel">
+  <h2>Value of your share</h2>
+  <div class="chart" data-chart='{{ series }}' data-ref="{{ start * share }}" data-label="Your starting amount"></div>
+</div>
+<div class="panel">
+  <h2>What the system has been doing</h2>
+  <p class="muted small">Every trade is bought because of a specific news event and sold within {{ rules.max_hold_trading_days }} trading days. No stock is more than {{ rules.max_position_pct|round(1) }}% of the portfolio.</p>
+  <table><tr><th>Stock</th><th>Why it was bought</th><th>Status</th><th class="num">Result</th><th class="num">Your share of result</th></tr>
+  {% for t in trades %}<tr>
+    <td><b>{{ t.symbol }}</b><br><span class="muted small">{{ t.entry_trading_day }}</span></td>
+    <td>{{ t.news_headline }}<br><a class="small" href="{{ t.news_url }}" target="_blank" rel="noopener">Read the news</a></td>
+    <td><span class="tag">{{ 'held' if t.status in ('open','pending','closing') else 'sold' }}</span></td>
+    <td class="num {{ 'up' if (t.pnl or 0) >= 0 else 'down' }}">{{ t.return_pct|pct if t.status == 'closed' else '—' }}</td>
+    <td class="num">{{ ((t.pnl or 0) * share)|signed if t.status == 'closed' else '—' }}</td>
+  </tr>{% else %}<tr><td colspan="5" class="muted">No trades yet.</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

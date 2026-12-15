@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Anchorline Capital — News-Driven Pilot{% endblock %}</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f6f5f2; --surface-1: #ffffff; --border: #e3e1dc;
+  --text-primary: #191919; --text-secondary: #666666;
+  --series-1: #257de0; --ref: #9a9a9a;
+  --good: #0b7a24; --bad: #c62f30; --accent: #1f3b5a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-0: #121212; --surface-1: #191919; --border: #2e2e2e;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --series-1: #338ced; --ref: #777; --good: #3ccf5a; --bad: #eb6263; --accent: #9cc1ea;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--surface-0); color: var(--text-primary); }
+header { background: var(--surface-1); border-bottom: 1px solid var(--border); }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 16px 20px; }
+header .wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; color: var(--accent); }
+nav a { color: var(--text-secondary); text-decoration: none; margin-right: 14px; padding: 4px 0; }
+nav a.on { color: var(--text-primary); border-bottom: 2px solid var(--series-1); }
+.muted { color: var(--text-secondary); }
+.small { font-size: 13px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 16px 0; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.card .label { font-size: 12px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; }
+.card .value { font-size: 26px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin: 16px 0; }
+.panel h2 { font-size: 16px; margin: 0 0 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.up { color: var(--good); } .down { color: var(--bad); }
+.tag { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-secondary); }
+a { color: var(--series-1); }
+.chart { position: relative; }
+.chart svg { width: 100%; height: 260px; display: block; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+       border-radius: 6px; padding: 4px 8px; font-size: 12.5px; display: none; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.12); }
+pre { white-space: pre-wrap; font-size: 13px; margin: 0; }
+details summary { cursor: pointer; color: var(--text-secondary); }
+footer { color: var(--text-secondary); font-size: 12.5px; padding: 30px 0; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Anchorline Capital · News-Driven Pilot</h1>
+  <nav>
+    <a href="/karthik" class="{{ 'on' if view=='karthik' }}">Investment head</a>
+    <a href="/family" class="{{ 'on' if view=='family' }}">Family view</a>
+    <a href="/owner" class="{{ 'on' if view=='owner' }}">Owner summary</a>
+  </nav>
+  <span class="muted small">Paper trading · {{ pilot[0] }} to {{ pilot[1] }} · updated {{ s.as_of|ist if s.as_of else 'not yet' }}</span>
+</div></header>
+<main class="wrap">
+{% block body %}{% endblock %}
+</main>
+<footer class="wrap">Paper trading with pretend money at real prices (Alpaca paper account). Learning exercise — not investment advice.</footer>
+<script>
+// Single-series equity line with a dashed reference line and a hover crosshair.
+function drawChart(el, data, ref, label) {
+  const W = el.clientWidth || 800, H = 260, P = {l: 70, r: 16, t: 12, b: 28};
+  const vals = data.map(d => d.v).concat([ref]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max((hi - lo) * 0.15, ref * 0.002); lo -= pad; hi += pad;
+  const x = i => P.l + (data.length < 2 ? (W - P.l - P.r) / 2 : i * (W - P.l - P.r) / (data.length - 1));
+  const y = v => P.t + (hi - v) * (H - P.t - P.b) / (hi - lo);
+  const fmt = v => '$' + v.toLocaleString(undefined, {maximumFractionDigits: 0});
+  const css = getComputedStyle(document.documentElement);
+  const c = n => css.getPropertyValue(n).trim();
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, yy = y(v);
+    g += `<line x1="${P.l}" x2="${W-P.r}" y1="${yy}" y2="${yy}" stroke="${c('--border')}" stroke-width="1"/>` +
+         `<text x="${P.l-8}" y="${yy+4}" text-anchor="end" font-size="11" fill="${c('--text-secondary')}">${fmt(v)}</text>`;
+  }
+  const ry = y(ref);
+  g += `<line x1="${P.l}" x2="${W-P.r}" y1="${ry}" y2="${ry}" stroke="${c('--ref')}" stroke-dasharray="4 4" stroke-width="1.5"/>` +
+       `<text x="${W-P.r}" y="${ry-6}" text-anchor="end" font-size="11" fill="${c('--text-secondary')}">${label}</text>`;
+  const path = data.map((d, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(d.v).toFixed(1)).join('');
+  const last = data[data.length - 1];
+  g += `<path d="${path}" fill="none" stroke="${c('--series-1')}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  g += `<circle cx="${x(data.length-1)}" cy="${y(last.v)}" r="4" fill="${c('--series-1')}" stroke="${c('--surface-1')}" stroke-width="2"/>`;
+  if (data.length > 1) g += `<text x="${P.l}" y="${H-8}" font-size="11" fill="${c('--text-secondary')}">${data[0].t}</text>` +
+       `<text x="${W-P.r}" y="${H-8}" text-anchor="end" font-size="11" fill="${c('--text-secondary')}">${last.t}</text>`;
+  g += `<line class="xh" y1="${P.t}" y2="${H-P.b}" stroke="${c('--text-secondary')}" stroke-width="1" visibility="hidden"/>` +
+       `<circle class="dot" r="5" fill="${c('--series-1')}" stroke="${c('--surface-1')}" stroke-width="2" visibility="hidden"/>` +
+       `<rect x="${P.l}" y="0" width="${W-P.l-P.r}" height="${H}" fill="transparent"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Portfolio value over time">${g}</svg><div class="tip"></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = svg.querySelector('.xh'), dot = svg.querySelector('.dot');
+  svg.addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(data.length - 1, Math.round((mx - P.l) / ((W - P.l - P.r) / Math.max(1, data.length - 1)))));
+    const d = data[i];
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(d.v)); dot.setAttribute('visibility', 'visible');
+    const ch = (d.v / ref - 1) * 100;
+    tip.innerHTML = `<b>${fmt(d.v)}</b> (${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%)<br><span class="muted">${d.t}</span>`;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(r.width - 150, x(i) * r.width / W + 10) + 'px';
+    tip.style.top = (y(d.v) * r.height / H - 40) + 'px';
+  });
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+}
+document.querySelectorAll('[data-chart]').forEach(el => {
+  const draw = () => drawChart(el, JSON.parse(el.dataset.chart), +el.dataset.ref, el.dataset.label);
+  draw(); window.addEventListener('resize', draw);
+});
+</script>
+</body>
+</html>

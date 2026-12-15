@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Owner summary · Anchorline pilot{% endblock %}
+{% block body %}
+<h2 style="margin:18px 0 0">How the portfolio is doing</h2>
+<div class="cards">
+  <div class="card"><div class="label">Value now</div><div class="value">{{ s.equity|money }}</div><div class="muted small">started at {{ start|money }}</div></div>
+  <div class="card"><div class="label">Gain / loss</div><div class="value {{ 'up' if s.pnl >= 0 else 'down' }}">{{ s.pnl|signed }}</div><div class="muted small">{{ s.return_pct|pct }} since start</div></div>
+  <div class="card"><div class="label">Trades completed</div><div class="value">{{ s.closed }}</div><div class="muted small">{{ s.open }} open · win rate {{ '%.0f%%'|format(s.win_rate) if s.win_rate is not none else '—' }}</div></div>
+  <div class="card"><div class="label">Running cost to date</div><div class="value">{{ s.total_cost|money }}</div><div class="muted small">AI + hosting</div></div>
+</div>
+<div class="panel">
+  <h2>Portfolio value</h2>
+  <div class="chart" data-chart='{{ series }}' data-ref="{{ start }}" data-label="Starting $100,000"></div>
+</div>
+<div class="panel">
+  <h2>Safety checks</h2>
+  <table>
+    <tr><td>Largest single holding</td><td class="num">{{ '%.1f'|format(largest_pct) }}% of portfolio</td><td>{{ '✓ within the %.1f%% limit'|format(rules.max_position_pct) if largest_pct <= rules.max_position_pct else '⚠ above the limit — being sold' }}</td></tr>
+    <tr><td>Cash held</td><td class="num">{{ '%.0f'|format(cash_pct) }}%</td><td>{{ '✓ never borrowed' if cash_pct > 0 else '⚠ check' }}</td></tr>
+    <tr><td>Best trade</td><td class="num">{{ s.best.symbol if s.best else '—' }}</td><td>{{ s.best.return_pct|pct if s.best else '' }}</td></tr>
+    <tr><td>Worst trade</td><td class="num">{{ s.worst.symbol if s.worst else '—' }}</td><td>{{ s.worst.return_pct|pct if s.worst else '' }}</td></tr>
+  </table>
+</div>
+<div class="panel">
+  <h2>Day by day</h2>
+  <table><tr><th>Trading day</th><th class="num">Closing value</th><th class="num">Since start</th></tr>
+  {% for d in daily %}<tr><td>{{ d.trading_day }}</td><td class="num">{{ d.equity|money }}</td><td class="num">{{ ((d.equity / start - 1) * 100)|pct }}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">No trading days recorded yet.</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

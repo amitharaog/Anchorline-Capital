@@ -1,0 +1,159 @@
+"""Thin client for Alpaca's *paper* trading and market-data REST APIs."""
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import requests
+
+from . import config
+
+
+class BrokerError(RuntimeError):
+    pass
+
+
+def _headers() -> dict[str, str]:
+    if not config.ALPACA_KEY_ID or not config.ALPACA_SECRET_KEY:
+        raise BrokerError("ALPACA_KEY_ID / ALPACA_SECRET_KEY are not set")
+    return {
+        "APCA-API-KEY-ID": config.ALPACA_KEY_ID,
+        "APCA-API-SECRET-KEY": config.ALPACA_SECRET_KEY,
+    }
+
+
+def _req(method: str, base: str, path: str, **kw) -> Any:
+    assert base in (config.ALPACA_TRADING_URL, config.ALPACA_DATA_URL)
+    assert "paper-api" in config.ALPACA_TRADING_URL, "live trading is not allowed"
+    for attempt in range(4):
+        r = requests.request(method, base + path, headers=_headers(), timeout=30, **kw)
+        if r.status_code == 429 or r.status_code >= 500:
+            time.sleep(2 ** attempt)
+            continue
+        if r.status_code >= 400:
+            raise BrokerError(f"{method} {path} -> {r.status_code}: {r.text[:500]}")
+        return r.json() if r.text else None
+    raise BrokerError(f"{method} {path} failed after retries: {r.status_code} {r.text[:300]}")
+
+
+def trading(method: str, path: str, **kw) -> Any:
+    return _req(method, config.ALPACA_TRADING_URL, path, **kw)
+
+
+def data(path: str, **params) -> Any:
+    return _req("GET", config.ALPACA_DATA_URL, path, params=params)
+
+
+# --- Account / clock --------------------------------------------------------
+def account() -> dict:
+    return trading("GET", "/v2/account")
+
+
+def clock() -> dict:
+    return trading("GET", "/v2/clock")
+
+
+def calendar(start: str, end: str) -> list[dict]:
+    return trading("GET", "/v2/calendar", params={"start": start, "end": end})
+
+
+def positions() -> list[dict]:
+    return trading("GET", "/v2/positions")
+
+
+def asset(symbol: str) -> dict | None:
+    try:
+        return trading("GET", f"/v2/assets/{symbol}")
+    except BrokerError:
+        return None
+
+
+# --- Orders -----------------------------------------------------------------
+def submit_bracket_buy(symbol: str, qty: int, take_profit: float, stop_loss: float,
+                       client_order_id: str) -> dict:
+    return trading("POST", "/v2/orders", json={
+        "symbol": symbol,
+        "qty": str(int(qty)),
+        "side": "buy",
+        "type": "market",
+        "time_in_force": "gtc",
+        "order_class": "bracket",
+        "take_profit": {"limit_price": f"{take_profit:.2f}"},
+        "stop_loss": {"stop_price": f"{stop_loss:.2f}"},
+        "client_order_id": client_order_id,
+    })
+
+
+def get_order(order_id: str, nested: bool = True) -> dict:
+    return trading("GET", f"/v2/orders/{order_id}", params={"nested": str(nested).lower()})
+
+
+def open_orders(symbol: str | None = None) -> list[dict]:
+    params = {"status": "open", "nested": "true", "limit": 500}
+    if symbol:
+        params["symbols"] = symbol
+    return trading("GET", "/v2/orders", params=params)
+
+
+def cancel_order(order_id: str) -> None:
+    try:
+        trading("DELETE", f"/v2/orders/{order_id}")
+    except BrokerError as e:
+        # 422 = already filled/cancelled; fine.
+        if "422" not in str(e):
+            raise
+
+
+def close_position(symbol: str) -> dict | None:
+    """Cancel the symbol's open orders (bracket legs), then sell the whole position."""
+    for o in open_orders(symbol):
+        cancel_order(o["id"])
+        for leg in o.get("legs") or []:
+            if leg.get("status") in ("new", "accepted", "held", "partially_filled", "pending_new"):
+                cancel_order(leg["id"])
+    for _ in range(10):
+        if not open_orders(symbol):
+            break
+        time.sleep(1)
+    try:
+        return trading("DELETE", f"/v2/positions/{symbol}")
+    except BrokerError as e:
+        if "404" in str(e):
+            return None  # no position
+        raise
+
+
+# --- Market data ------------------------------------------------------------
+def snapshots(symbols: list[str]) -> dict[str, dict]:
+    if not symbols:
+        return {}
+    out: dict[str, dict] = {}
+    for i in range(0, len(symbols), 50):
+        chunk = symbols[i:i + 50]
+        res = data("/v2/stocks/snapshots", symbols=",".join(chunk), feed="iex")
+        out.update(res or {})
+    return out
+
+
+def last_price(snap: dict) -> float | None:
+    for k, f in (("latestTrade", "p"), ("minuteBar", "c"), ("dailyBar", "c")):
+        v = (snap.get(k) or {}).get(f)
+        if v:
+            return float(v)
+    return None
+
+
+def news(start_iso: str, end_iso: str | None = None, limit: int = 50, max_pages: int = 6) -> list[dict]:
+    items: list[dict] = []
+    params: dict[str, Any] = {"start": start_iso, "limit": limit, "sort": "desc",
+                              "include_content": "false"}
+    if end_iso:
+        params["end"] = end_iso
+    for _ in range(max_pages):
+        res = data("/v1beta1/news", **params)
+        items.extend(res.get("news", []))
+        tok = res.get("next_page_token")
+        if not tok:
+            break
+        params["page_token"] = tok
+    return items

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="cards">
+  <div class="card"><div class="label">Portfolio value</div><div class="value">{{ s.equity|money }}</div></div>
+  <div class="card"><div class="label">Since start</div><div class="value {{ 'up' if s.pnl >= 0 else 'down' }}">{{ s.return_pct|pct }}</div></div>
+  <div class="card"><div class="label">Completed trades</div><div class="value">{{ s.closed }} <span class="muted small">/ {{ min_trades }} needed</span></div></div>
+</div>
+<div class="panel">
+  <h2>Choose a view</h2>
+  <p><a href="/karthik"><b>Investment head (Karthik)</b></a> — every trade, its reason and news source, the rules in force, emails, source trust and the daily cost of running the system.</p>
+  <p><a href="/family"><b>Client family view</b></a> — one family's share of the portfolio and how it has moved (representative view for the 14 families).</p>
+  <p><a href="/owner"><b>Owner summary (Mr Anand)</b></a> — how the portfolio is doing overall, at a glance.</p>
+</div>
+{% endblock %}

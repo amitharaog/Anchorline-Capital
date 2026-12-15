@@ -61,10 +61,10 @@ def client() -> anthropic.Anthropic:
     # Built per call: on Vercel the OIDC token is short-lived and refreshed per request.
     p = provider()
     if p == "anthropic":
-        return anthropic.Anthropic(max_retries=3, timeout=240.0)
+        return anthropic.Anthropic(max_retries=1, timeout=120.0)
     if p in ("gateway",):
         return anthropic.Anthropic(api_key=_gateway_token(), base_url=GATEWAY_URL,
-                                   max_retries=3, timeout=240.0)
+                                   max_retries=1, timeout=120.0)
     raise LLMUnavailable("no Claude credentials configured")
 
 
@@ -88,6 +88,13 @@ def _log_usage(purpose: str, resp) -> float:
                   input_tokens=inp, output_tokens=out, cache_read_tokens=cache_read,
                   cost_usd=round(cost, 6), trading_day=today_et())
     return cost
+
+
+def spent_today() -> float:
+    from sqlalchemy import func, select
+    r = db.one(select(func.coalesce(func.sum(db.llm_calls.c.cost_usd), 0.0).label("c"))
+               .where(db.llm_calls.c.trading_day == today_et()))
+    return float(r["c"]) if r else 0.0
 
 
 def _extract_json(text: str) -> str:
@@ -121,7 +128,7 @@ def _gemini(purpose: str, system: str, user: str, schema: type[T], max_tokens: i
         "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": max_tokens},
     }
     try:
-        r = requests.post(url, json=body, timeout=180,
+        r = requests.post(url, json=body, timeout=120,
                           headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
     except requests.RequestException as e:
         raise LLMUnavailable(f"gemini connection failed: {e}")
@@ -147,6 +154,9 @@ def structured(purpose: str, system: str, user: str, schema: type[T],
     Raises LLMUnavailable when no credentials exist or the provider refuses service
     (e.g. credits exhausted), so the caller can fall back to rules.
     """
+    spent = spent_today()
+    if spent >= config.LLM_DAILY_BUDGET_USD:
+        raise LLMUnavailable(f"daily AI budget ${config.LLM_DAILY_BUDGET_USD:.2f} reached (${spent:.2f})")
     if provider() == "gemini":
         return _gemini(purpose, system, user, schema, max_tokens)
     c = client()

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import desc, select
 
-from anchorline import config, db, metrics, rules
+from anchorline import config, db, guardrails, metrics, rules
 from anchorline.market_time import add_trading_days, ist
 
 app = FastAPI(title="Anchorline Capital pilot")
@@ -64,6 +64,7 @@ def karthik(request: Request):
         decisions=db.rows(select(db.decisions).where(db.decisions.c.executed.is_(False))
                           .order_by(desc(db.decisions.c.id)).limit(40)),
         runs=db.rows(select(db.runs).order_by(desc(db.runs.c.id)).limit(12)),
+        alerts=guardrails.recent_alerts(),
     )
     return templates.TemplateResponse(request, "karthik.html", ctx)
 
@@ -134,6 +135,17 @@ def run_tick(request: Request):
 
 @app.get("/healthz")
 def healthz():
+    """Liveness for people and monitors: is the loop actually running, and is anything wrong?"""
+    from datetime import datetime, timezone
     last = db.one(select(db.runs).order_by(desc(db.runs.c.id)).limit(1))
+    last_ok = db.one(select(db.runs).where(db.runs.c.ok.is_(True)).order_by(desc(db.runs.c.id)).limit(1))
+    age = None
+    if last_ok and last_ok["started_at"]:
+        t = last_ok["started_at"] if last_ok["started_at"].tzinfo else last_ok["started_at"].replace(tzinfo=timezone.utc)
+        age = round((datetime.now(timezone.utc) - t).total_seconds() / 60, 1)
+    alerts = guardrails.recent_alerts(days=1)
     return {"ok": True, "last_run": str(last["started_at"]) if last else None,
-            "last_run_ok": last["ok"] if last else None}
+            "last_run_ok": last["ok"] if last else None,
+            "minutes_since_last_good_run": age,
+            "trading_paused": rules.current().trading_paused,
+            "alerts_today": [{"level": a["level"], "code": a["code"], "message": a["message"]} for a in alerts]}

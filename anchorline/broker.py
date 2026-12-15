@@ -26,15 +26,23 @@ def _headers() -> dict[str, str]:
 def _req(method: str, base: str, path: str, **kw) -> Any:
     assert base in (config.ALPACA_TRADING_URL, config.ALPACA_DATA_URL)
     assert "paper-api" in config.ALPACA_TRADING_URL, "live trading is not allowed"
+    last = ""
     for attempt in range(4):
-        r = requests.request(method, base + path, headers=_headers(), timeout=30, **kw)
+        try:
+            r = requests.request(method, base + path, headers=_headers(), timeout=30, **kw)
+        except requests.RequestException as e:
+            # Network blip. Retrying an order is safe: client_order_id makes a repeat a no-op.
+            last = f"network error: {e}"
+            time.sleep(2 ** attempt)
+            continue
         if r.status_code == 429 or r.status_code >= 500:
+            last = f"{r.status_code} {r.text[:300]}"
             time.sleep(2 ** attempt)
             continue
         if r.status_code >= 400:
             raise BrokerError(f"{method} {path} -> {r.status_code}: {r.text[:500]}")
         return r.json() if r.text else None
-    raise BrokerError(f"{method} {path} failed after retries: {r.status_code} {r.text[:300]}")
+    raise BrokerError(f"{method} {path} failed after retries: {last}")
 
 
 def trading(method: str, path: str, **kw) -> Any:
@@ -71,18 +79,54 @@ def asset(symbol: str) -> dict | None:
 
 # --- Orders -----------------------------------------------------------------
 def submit_bracket_buy(symbol: str, qty: int, take_profit: float, stop_loss: float,
-                       client_order_id: str) -> dict:
-    return trading("POST", "/v2/orders", json={
+                       client_order_id: str, limit_price: float | None = None) -> dict:
+    """Bracket buy: entry plus a broker-held take-profit and stop-loss (both GTC), so the
+    position stays protected even if this system goes down. With limit_price the entry is a
+    marketable limit (caps slippage on a gap or thin book) instead of a market order."""
+    body = {
         "symbol": symbol,
         "qty": str(int(qty)),
         "side": "buy",
-        "type": "market",
+        "type": "limit" if limit_price else "market",
         "time_in_force": "gtc",
         "order_class": "bracket",
         "take_profit": {"limit_price": f"{take_profit:.2f}"},
         "stop_loss": {"stop_price": f"{stop_loss:.2f}"},
         "client_order_id": client_order_id,
-    })
+    }
+    if limit_price:
+        body["limit_price"] = f"{limit_price:.2f}"
+    return trading("POST", "/v2/orders", json=body)
+
+
+def submit_stop_sell(symbol: str, qty: float, stop_price: float) -> dict:
+    """Protective stop for a position that has lost its bracket legs."""
+    return trading("POST", "/v2/orders", json={
+        "symbol": symbol, "qty": str(qty), "side": "sell", "type": "stop",
+        "time_in_force": "gtc", "stop_price": f"{stop_price:.2f}"})
+
+
+def order_by_client_id(client_order_id: str) -> dict | None:
+    try:
+        return trading("GET", "/v2/orders:by_client_order_id",
+                       params={"client_order_id": client_order_id, "nested": "true"})
+    except BrokerError as e:
+        if "404" in str(e):
+            return None
+        raise
+
+
+def closed_orders(symbol: str, after_iso: str | None = None) -> list[dict]:
+    params = {"status": "closed", "symbols": symbol, "nested": "true", "limit": 50, "direction": "desc"}
+    if after_iso:
+        params["after"] = after_iso
+    return trading("GET", "/v2/orders", params=params)
+
+
+def configure_account() -> dict:
+    """Broker-side guardrails: no short selling and no margin (buying power = cash)."""
+    return trading("PATCH", "/v2/account/configurations",
+                   json={"no_shorting": True, "max_margin_multiplier": "1"})
 
 
 def get_order(order_id: str, nested: bool = True) -> dict:

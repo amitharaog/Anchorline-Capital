@@ -13,8 +13,9 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, Integer, MetaData, String, Table, Text,
-    create_engine, insert, select, update,
+    create_engine, insert, inspect, select, text, update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Engine
 
 from . import config
@@ -83,6 +84,7 @@ trades = Table(
     Column("confidence", Float),
     Column("expected_move_pct", Float),
     Column("learned", Boolean, default=False),
+    Column("client_order_id", String(64)),             # idempotency key sent to the broker
 )
 
 source_trust = Table(
@@ -167,6 +169,16 @@ runs = Table(
     Column("log", Text),
 )
 
+alerts = Table(
+    "alerts", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("created_at", DateTime(timezone=True), default=utcnow),
+    Column("trading_day", String(10)),
+    Column("level", String(16)),                       # info / warn / critical
+    Column("code", String(64)),                        # e.g. orphan_position, daily_loss
+    Column("message", Text),
+)
+
 kv = Table(
     "kv", metadata,
     Column("key", String(128), primary_key=True),
@@ -183,7 +195,20 @@ def engine() -> Engine:
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     eng = create_engine(url, pool_pre_ping=True, future=True)
     metadata.create_all(eng)
+    _add_missing_columns(eng)
     return eng
+
+
+def _add_missing_columns(eng: Engine) -> None:
+    """create_all() never alters existing tables: add columns introduced after first deploy."""
+    insp = inspect(eng)
+    for table in metadata.sorted_tables:
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name not in have:
+                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(eng.dialect)}'
+                with eng.begin() as c:
+                    c.execute(text(ddl))
 
 
 def rows(stmt) -> list[dict[str, Any]]:
@@ -221,3 +246,27 @@ def kv_set(key: str, value: Any) -> None:
             c.execute(update(kv).where(kv.c.key == key).values(value=payload))
         else:
             c.execute(insert(kv).values(key=key, value=payload))
+
+
+def try_lock(name: str, ttl_s: int) -> bool:
+    """Atomic lease: True if we now hold `name`. A lease older than ttl_s is taken over,
+    so a crashed holder cannot block forever. Works on Postgres and SQLite."""
+    import time
+    now = int(time.time())
+    key = f"lock:{name}"
+    with engine().begin() as c:
+        res = c.execute(update(kv).where(kv.c.key == key, kv.c.value < str(now - ttl_s))
+                        .values(value=str(now)))
+        if res.rowcount == 1:
+            return True
+    try:
+        with engine().begin() as c:
+            c.execute(insert(kv).values(key=key, value=str(now)))
+        return True
+    except IntegrityError:
+        return False
+
+
+def release_lock(name: str) -> None:
+    with engine().begin() as c:
+        c.execute(update(kv).where(kv.c.key == f"lock:{name}").values(value="0"))

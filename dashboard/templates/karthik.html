@@ -9,6 +9,11 @@
   <div class="card"><div class="label">Win rate</div><div class="value">{{ '%.0f%%'|format(s.win_rate) if s.win_rate is not none else '—' }}</div></div>
   <div class="card"><div class="label">Cost to date</div><div class="value">{{ s.total_cost|money }}</div></div>
 </div>
+{% if alerts %}<div class="panel"><h2>Guardrail alerts (last 7 days)</h2>
+<table><tr><th>When</th><th>Level</th><th>What happened</th></tr>
+{% for a in alerts %}<tr><td class="small">{{ a.created_at|ist }}</td><td><span class="tag">{{ a.level }}</span></td>
+<td class="small">{{ a.message }}</td></tr>{% endfor %}</table></div>{% endif %}
+
 <div class="panel"><h2>Portfolio value</h2>
   <div class="chart" data-chart='{{ series }}' data-ref="{{ start }}" data-label="Start $100,000"></div></div>
 

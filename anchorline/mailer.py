@@ -91,26 +91,56 @@ def authenticated(msg: email.message.Message, sender: str) -> bool:
     return False
 
 
+def _is_automatic(msg: email.message.Message, sender: str) -> str | None:
+    """Out-of-office replies, bounces and list mail must never be read as instructions
+    (and never answered, or two robots reply to each other all night)."""
+    auto = (msg.get("Auto-Submitted") or "no").strip().lower()
+    if auto != "no":
+        return f"automatic message (Auto-Submitted: {auto})"
+    if (msg.get("Precedence") or "").strip().lower() in ("bulk", "junk", "list", "auto_reply"):
+        return "bulk/list mail"
+    if msg.get("X-Autoreply") or msg.get("X-Autorespond") or msg.get("List-Id"):
+        return "auto-reply or mailing list"
+    if re.match(r"^(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@", sender):
+        return "system mail (bounce / no-reply)"
+    if config.SYSTEM_EMAIL and sender == config.SYSTEM_EMAIL.lower():
+        return "sent by this system"
+    subj = (msg.get("Subject") or "").lower()
+    if re.match(r"^(auto(matic)? ?reply|out of (the )?office|undeliver|delivery status|away)", subj):
+        return "auto-reply"
+    return None
+
+
 def fetch_unread() -> list[dict]:
+    """New mail of the last 3 days that we have not processed yet.
+
+    Deduplicated by Message-ID against the database rather than trusting the 'unread'
+    flag: if someone opens the mailbox in a browser first, the email is still acted on.
+    """
     if not config.SYSTEM_EMAIL or not config.SYSTEM_EMAIL_PASSWORD:
         return []
+    from datetime import date, timedelta
+    since = (date.today() - timedelta(days=3)).strftime("%d-%b-%Y")
     out = []
-    with imaplib.IMAP4_SSL(config.IMAP_HOST) as m:
+    with imaplib.IMAP4_SSL(config.IMAP_HOST, timeout=60) as m:
         m.login(config.SYSTEM_EMAIL, config.SYSTEM_EMAIL_PASSWORD)
         m.select("INBOX")
-        _, data = m.search(None, "UNSEEN")
-        for num in (data[0].split() if data and data[0] else [])[:30]:
+        _, data = m.search(None, "SINCE", since)
+        for num in (data[0].split() if data and data[0] else [])[-50:]:  # oldest first
+            _, hdr = m.fetch(num, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+            mid = email.message_from_bytes(hdr[0][1]).get("Message-ID") if hdr and hdr[0] else None
+            mid = (mid or f"<{num.decode()}@{config.IMAP_HOST}>").strip()[:256]
+            if db.one(select(db.emails.c.id).where(db.emails.c.id == mid)):
+                continue
             _, msg_data = m.fetch(num, "(BODY.PEEK[])")
-            raw = msg_data[0][1]
-            msg = email.message_from_bytes(raw)
+            msg = email.message_from_bytes(msg_data[0][1])
             sender = parseaddr(msg.get("From", ""))[1].lower()
-            mid = (msg.get("Message-ID") or f"<{num.decode()}@{config.IMAP_HOST}>").strip()
             out.append({
-                "id": mid[:256], "sender": sender,
-                "subject": str(email.header.make_header(email.header.decode_header(msg.get("Subject", "")))),
+                "id": mid, "sender": sender,
+                "subject": str(email.header.make_header(email.header.decode_header(msg.get("Subject", ""))))[:500],
                 "body": _strip_quoted(_body(msg)),
                 "authenticated": authenticated(msg, sender),
-                "imap_num": num,
+                "automatic": _is_automatic(msg, sender),
             })
             m.store(num, "+FLAGS", "\\Seen")
     return out
@@ -141,6 +171,9 @@ class EmailReading(BaseModel):
     changes: RuleChanges
     close_symbols_now: list[str] = Field(default_factory=list)
     close_all_now: bool = False
+    clarification_question: Optional[str] = Field(
+        default=None, description="if the instruction is ambiguous, the one question to ask back; "
+                                  "make no change you are unsure of")
     reply: str = Field(description="short, plain reply to the sender confirming what will be done "
                                    "or answering the question")
 
@@ -182,11 +215,16 @@ def read_by_rules(subject: str, body: str) -> EmailReading:
         c.add_blocked_symbols.append(sym)
     close_all = bool(re.search(r"\b(?:close|sell|liquidate|exit) (?:all|everything|every position)", t))
     changed = any(v not in (None, []) for v in c.model_dump().values())
+    question = None
     if not changed and not close_all:
         c.new_standing_instruction = (body.strip()[:400] or None) if body.strip() else None
+        question = ("I could not map this to a specific rule, so no limit was changed; the text was saved "
+                    "as a standing instruction, which the AI analyst reads but the keyword fallback cannot "
+                    "enforce. If it is a rule, please restate it in a form like 'max position 5%', "
+                    "'keep 20% cash', 'sell within 2 trading days', 'do not buy XYZ' or 'pause trading'.")
     kind = "rule_change" if (changed or close_all or c.new_standing_instruction) else "other"
     return EmailReading(kind=kind, summary=(subject or "instruction")[:200], changes=c,
-                        close_all_now=close_all,
+                        close_all_now=close_all, clarification_question=question,
                         reply="Received. The changes below were read automatically from your email "
                               "(pattern-based reading; reply if anything is wrong).")
 
@@ -216,18 +254,32 @@ def _apply(reading: EmailReading, sender: str, email_id: str) -> tuple[str, list
     return ("; ".join(diff) or "no rule values changed"), notes
 
 
+def _replies_today(sender: str) -> int:
+    from sqlalchemy import func
+    r = db.one(select(func.count().label("n")).select_from(db.sent_emails).where(
+        db.sent_emails.c.to_addr == sender, db.sent_emails.c.kind == "ack",
+        db.sent_emails.c.trading_day == today_et()))
+    return int(r["n"]) if r else 0
+
+
+def _set(mid: str, **values) -> None:
+    db.execute(update(db.emails).where(db.emails.c.id == mid).values(**values))
+
+
 def process_inbox(log, close_symbols, close_all) -> None:
     for m in fetch_unread():
         if db.one(select(db.emails.c.id).where(db.emails.c.id == m["id"])):
             continue
-        authorised = m["sender"] in config.AUTHORISED_SENDERS and m["authenticated"]
-        row = dict(id=m["id"], sender=m["sender"], subject=m["subject"], body=m["body"],
-                   authenticated=m["authenticated"], authorised=authorised)
+        authorised = m["sender"] in config.AUTHORISED_SENDERS and m["authenticated"] and not m.get("automatic")
+        # Record the email before acting on it: if this run dies half-way, the next run
+        # does not act on (or reply to) the same email twice.
+        db.insert_row(db.emails, id=m["id"], sender=m["sender"], subject=m["subject"], body=m["body"],
+                      authenticated=m["authenticated"], authorised=authorised,
+                      classification="processing", action_summary="being processed")
         if not authorised:
-            why = "not an authorised sender" if m["sender"] not in config.AUTHORISED_SENDERS \
-                else "failed sender authentication (possible spoof)"
-            db.insert_row(db.emails, classification="ignored",
-                          action_summary=f"Not acted on: {why}.", **row)
+            why = m.get("automatic") or ("not an authorised sender" if m["sender"] not in config.AUTHORISED_SENDERS
+                                         else "failed sender authentication (possible spoof)")
+            _set(m["id"], classification="ignored", action_summary=f"Not acted on: {why}.")
             log(f"email from {m['sender']} ignored ({why})")
             continue
 
@@ -242,8 +294,7 @@ def process_inbox(log, close_symbols, close_all) -> None:
             log(f"email AI unavailable ({e}); using pattern-based reading")
             reading = read_by_rules(m["subject"], m["body"])
         if reading is None:
-            db.insert_row(db.emails, classification="other",
-                          action_summary="Could not interpret (model declined).", **row)
+            _set(m["id"], classification="other", action_summary="Could not interpret (model declined).")
             continue
         applied, notes = _apply(reading, m["sender"], m["id"])
         actions = [f"Rules: {applied}"]
@@ -252,13 +303,17 @@ def process_inbox(log, close_symbols, close_all) -> None:
         if reading.close_all_now:
             close_all("Instruction from Karthik by email")
             actions.append("Closing all open positions now.")
-        for s in reading.close_symbols_now:
+        for s in reading.close_symbols_now[:20]:
             close_symbols(s.upper(), "Instruction from Karthik by email")
             actions.append(f"Closing {s.upper()} now.")
         summary = " ".join(actions)
-        db.insert_row(db.emails, classification=reading.kind, action_summary=summary, **row)
-        reply = f"{reading.reply}\n\nWhat the system did:\n- " + "\n- ".join(actions) + \
+        _set(m["id"], classification=reading.kind, action_summary=summary)
+        log(f"email from {m['sender']} -> {reading.kind}: {summary}")
+        if _replies_today(m["sender"]) >= config.MAX_REPLIES_PER_SENDER_PER_DAY:
+            log(f"reply to {m['sender']} skipped: daily reply cap reached (loop guard)")
+            continue
+        question = f"\n\nQuestion back: {reading.clarification_question}" if reading.clarification_question else ""
+        reply = f"{reading.reply}{question}\n\nWhat the system did:\n- " + "\n- ".join(actions) + \
                 f"\n\nCurrent rules:\n{rules.describe(rules.current())}\n\n— Anchorline pilot (automated)"
         sent = send(m["sender"], "Re: " + m["subject"], reply, kind="ack", in_reply_to=m["id"])
-        db.execute(update(db.emails).where(db.emails.c.id == m["id"]).values(replied=sent))
-        log(f"email from {m['sender']} -> {reading.kind}: {summary}")
+        _set(m["id"], replied=sent)

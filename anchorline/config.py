@@ -61,13 +61,32 @@ MIN_COMPLETED_TRADES = 20
 
 # When to send the daily report: US/Eastern clock time, before the 09:30 open
 # (08:45 ET = 19:15 IST in December).
-REPORT_TIME_ET = _env("REPORT_TIME_ET", "08:45")
+# 07:00 ET leaves 2.5 h of slack before the open if the scheduler runs late.
+REPORT_TIME_ET = _env("REPORT_TIME_ET", "07:00")
 # Entries only inside this window (ET), to avoid the opening auction chaos
 # and to leave time for exits before the close.
 ENTRY_START_ET = _env("ENTRY_START_ET", "09:40")
-ENTRY_END_ET = _env("ENTRY_END_ET", "15:15")
-# Time-based exits happen after this time on the deadline day.
-FORCED_EXIT_ET = _env("FORCED_EXIT_ET", "15:30")
+# Time-based exits (holding deadline, pilot end) start this many minutes before the
+# close, so several scheduler runs get a chance even if one or two are late or lost.
+FORCED_EXIT_MIN_BEFORE_CLOSE = int(_env("FORCED_EXIT_MIN_BEFORE_CLOSE", "120"))
+# No new entries in the last N minutes of the session.
+NO_ENTRY_MIN_BEFORE_CLOSE = int(_env("NO_ENTRY_MIN_BEFORE_CLOSE", "45"))
+# On the pilot's last day, no entries after this time (ET): a trade needs time to work.
+LAST_DAY_ENTRY_CUTOFF_ET = _env("LAST_DAY_ENTRY_CUTOFF_ET", "13:00")
+
+# --- Guardrails (see GUARDRAILS.md) -------------------------------------------
+DAILY_LOSS_HALT_PCT = float(_env("DAILY_LOSS_HALT_PCT", "2.5"))     # vs yesterday's close: no entries today
+DRAWDOWN_PAUSE_PCT = float(_env("DRAWDOWN_PAUSE_PCT", "6"))         # vs starting capital: pause until resumed
+ENTRY_TIMEOUT_MIN = int(_env("ENTRY_TIMEOUT_MIN", "10"))            # cancel unfilled entries after this
+ENTRY_LIMIT_SLIPPAGE_PCT = float(_env("ENTRY_LIMIT_SLIPPAGE_PCT", "0.5"))
+MAX_QUOTE_AGE_MIN = int(_env("MAX_QUOTE_AGE_MIN", "15"))            # stale price -> no entry
+MAX_SPREAD_PCT = float(_env("MAX_SPREAD_PCT", "1.0"))
+MAX_DAY_MOVE_PCT = float(_env("MAX_DAY_MOVE_PCT", "25"))            # bigger moves: bad data / halt risk
+STOP_COOLDOWN_DAYS = int(_env("STOP_COOLDOWN_DAYS", "3"))           # no re-entry after a stop-loss
+HARD_MAX_ORDER_USD = float(_env("HARD_MAX_ORDER_USD", "25000"))     # absolute cap on any single buy
+LLM_DAILY_BUDGET_USD = float(_env("LLM_DAILY_BUDGET_USD", "3"))     # then rule-based fallback
+TICK_TIME_BUDGET_S = int(_env("TICK_TIME_BUDGET_S", "200"))         # Vercel kills at 300 s
+MAX_REPLIES_PER_SENDER_PER_DAY = 10
 
 
 # --- Hard ceilings: no email can push the rules past these ------------------

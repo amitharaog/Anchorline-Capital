@@ -97,9 +97,17 @@ def _body(today: str, since: datetime, final: bool = False) -> tuple[str, str]:
     if c:
         out.append(f"\nCOST OF RUNNING ({c['day']}): ${c['total_usd']:.2f} "
                    f"(AI ${c['llm_usd']:.2f} over {c['calls']} calls, infrastructure ${c['infra_usd']:.2f}).")
+    alerts = [a for a in db.rows(select(db.alerts)) if _aware(a["created_at"]) >= since]
+    runs = [x for x in db.rows(select(db.runs.c.ok, db.runs.c.started_at)) if _aware(x["started_at"]) >= since]
+    out.append(f"\nSYSTEM HEALTH: {len(runs)} scheduled runs since the last report, "
+               f"{len([x for x in runs if not x['ok']])} with errors.")
+    if alerts:
+        out.append("GUARDRAIL ALERTS:")
+        out += [f"  • [{a['level']}] {a['message']}" for a in alerts[:15]]
     if not final:
-        out.append("\nTODAY: the system will read news from the open and trade from 09:40 ET "
-                   "(20:10 IST) until 15:15 ET; positions due today are sold from 15:30 ET.")
+        out.append(f"\nTODAY: the system reads news from the open and buys from {config.ENTRY_START_ET} ET "
+                   f"until {config.NO_ENTRY_MIN_BEFORE_CLOSE} min before the close; positions due today are "
+                   f"sold from {config.FORCED_EXIT_MIN_BEFORE_CLOSE} min before the close.")
     if config.DASHBOARD_URL:
         out.append(f"\nDashboard: {config.DASHBOARD_URL}")
     out.append("\nPaper trading only — no real money. Not investment advice.\n— Anchorline pilot (automated)")

@@ -77,7 +77,7 @@ def summary() -> dict:
         "pnl": equity - config.STARTING_CAPITAL,
         "return_pct": (equity / config.STARTING_CAPITAL - 1) * 100,
         "closed": len(closed),
-        "open": len([t for t in trades if t["status"] in ("open", "pending", "closing")]),
+        "open": len([t for t in trades if t["status"] in ("submitting", "open", "pending", "closing")]),
         "win_rate": (len(wins) / len(closed) * 100) if closed else None,
         "realised_pnl": sum(t["pnl"] or 0 for t in closed),
         "best": max(closed, key=lambda t: t["return_pct"] or 0, default=None),

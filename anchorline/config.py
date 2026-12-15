@@ -29,7 +29,10 @@ LLM_CACHE_READ_PRICE_PER_M = float(_env("LLM_CACHE_READ_PRICE_PER_M", "0.20"))
 # Fixed daily infrastructure cost (hosting, DB). Free tiers -> 0.
 INFRA_COST_PER_DAY_USD = float(_env("INFRA_COST_PER_DAY_USD", "0"))
 
-DATABASE_URL = _env("DATABASE_URL", "sqlite:///anchorline.db")
+# On Vercel the filesystem is read-only except /tmp; without a DATABASE_URL the
+# dashboard still opens (empty) instead of crashing.
+DATABASE_URL = _env("DATABASE_URL") or (
+    "sqlite:////tmp/anchorline.db" if os.environ.get("VERCEL") else "sqlite:///anchorline.db")
 
 # Email: the system's own mailbox (it sends from and reads this address).
 SYSTEM_EMAIL = _env("SYSTEM_EMAIL")

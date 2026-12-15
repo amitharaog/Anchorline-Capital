@@ -1,6 +1,7 @@
 """Thin client for Alpaca's *paper* trading and market-data REST APIs."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -124,14 +125,26 @@ def close_position(symbol: str) -> dict | None:
 
 
 # --- Market data ------------------------------------------------------------
+US_TICKER = re.compile(r"^[A-Z]{1,5}(?:\.[A-Z])?$")
+
+
 def snapshots(symbols: list[str]) -> dict[str, dict]:
-    if not symbols:
-        return {}
+    """Latest price data; skips symbols the feed rejects (foreign listings, odd tickers)."""
+    symbols = [s for s in symbols if US_TICKER.match(s)]
     out: dict[str, dict] = {}
     for i in range(0, len(symbols), 50):
         chunk = symbols[i:i + 50]
-        res = data("/v2/stocks/snapshots", symbols=",".join(chunk), feed="iex")
-        out.update(res or {})
+        for _ in range(10):
+            if not chunk:
+                break
+            try:
+                out.update(data("/v2/stocks/snapshots", symbols=",".join(chunk), feed="iex") or {})
+                break
+            except BrokerError as e:
+                m = re.search(r"invalid symbol: ([A-Z0-9.\-/]+)", str(e))
+                if not m or m.group(1) not in chunk:
+                    raise
+                chunk = [s for s in chunk if s != m.group(1)]
     return out
 
 

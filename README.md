@@ -73,7 +73,7 @@ Mail from anyone else is logged, shown on the dashboard and in the report, and n
    `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, `ANTHROPIC_API_KEY`, `DATABASE_URL`, `SYSTEM_EMAIL`,
    `SYSTEM_EMAIL_PASSWORD`, `SEC_USER_AGENT` (e.g. `AnchorlinePilot your-email@example.com`).
    Variable: `DASHBOARD_URL`. The workflow must be on the **default branch** for the schedule to run.
-6. **Dashboard on Vercel**: import the repo, set `DATABASE_URL` (and `FAMILIES_JSON` if any), deploy.
+6. **Dashboard on Vercel**: import the repo (entrypoint `app.py`), set `DATABASE_URL` (and `FAMILIES_JSON` if any), deploy.
 7. Check everything: `python -m anchorline check` (with the same env vars locally), then run the
    workflow once by hand (Actions → pilot-tick → Run workflow).
 

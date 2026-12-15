@@ -10,7 +10,7 @@ takes rule changes by email, and shows a dashboard for three audiences.
 
 ```
 GitHub Actions cron (every 15 min in US hours, hourly otherwise)
-        │  python -m anchorline tick
+        │  POST https://<dashboard>/tick   (the loop runs on Vercel, where the keys live)
         ▼
  1. Inbox ── Karthik's verified email → Claude maps it to rule fields → code clamps & saves
  2. Sync  ── fills, stop-loss / take-profit exits from Alpaca → learn source trust
@@ -41,6 +41,16 @@ Every trade stores the news id, headline, URL, source and a written reason.
 | Written, checkable reason | Stored per trade, shown in the report and dashboard with the news link |
 | Single bad decision can't wipe out the portfolio | Every position has a server-side stop-loss (4%) and target (8%) bracket |
 
+### Which AI, and what happens without it
+The analyst and the email reader use **Claude**. On Vercel the system reaches Claude through
+**Vercel AI Gateway** (model `anthropic/claude-haiku-5.5`), authenticated automatically by the
+project's OIDC token, so no Anthropic account is needed. With `ANTHROPIC_API_KEY` set it calls the
+Anthropic API directly instead. If no AI is reachable (no credentials, credits used up, outage),
+a **rule-based fallback** takes over: it trades only explicit positive catalysts in the headline
+(FDA approval, takeover offer, earnings beat, raised guidance, buyback, contract win, upgrade),
+with no negative words, confirmed by a +0.3% to +12% price move; emails are read with patterns.
+Every fallback decision is labelled as such in its reason.
+
 ### Learning from closed trades
 Each source (`feed|publisher`, e.g. `alpaca:benzinga|Business Wire`, `sec:8-K|SEC 8-K Item 2.02`) has
 a trust score starting at 0.60. When a trade closes, it counts as a win if it beat SPY over the
@@ -64,24 +74,18 @@ Mail from anyone else is logged, shown on the dashboard and in the report, and n
 
 ## Setup
 
-1. **Alpaca**: sign up at alpaca.markets, open the **paper** account, create API keys.
-2. **Claude API key** from the Claude Console.
-3. **Database**: a free Postgres (e.g. Neon). Copy its connection string.
-4. **Email**: a mailbox for the system (e.g. a new Gmail account with 2-step verification and an
-   *App Password*). It sends reports and reads Karthik's emails.
-5. **GitHub secrets** (repo → Settings → Secrets and variables → Actions):
-   `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, `ANTHROPIC_API_KEY`, `DATABASE_URL`, `SYSTEM_EMAIL`,
-   `SYSTEM_EMAIL_PASSWORD`, `SEC_USER_AGENT` (e.g. `AnchorlinePilot your-email@example.com`).
-   Variable: `DASHBOARD_URL`. The workflow must be on the **default branch** for the schedule to run.
-6. **Dashboard on Vercel**: import the repo (entrypoint `app.py`), set `DATABASE_URL` (and `FAMILIES_JSON` if any), deploy.
-7. Check everything: `python -m anchorline check` (with the same env vars locally), then run the
-   workflow once by hand (Actions → pilot-tick → Run workflow).
+Keys are stored as environment variables on the Vercel project (Settings → Environment Variables):
+`ALPACA_KEY_ID`, `ALPACA_SECRET_KEY` (paper), `DATABASE_URL` (Neon Postgres), `SYSTEM_EMAIL`,
+`SYSTEM_EMAIL_PASSWORD` (a Gmail **App Password**, not the account password), `SEC_USER_AGENT`,
+`DASHBOARD_URL`, optionally `ANTHROPIC_API_KEY` and `FAMILIES_JSON`. Vercel's FastAPI preset serves
+`app.py`; the GitHub workflow `pilot-tick` only calls `/tick` and needs no secrets. Run it once by
+hand from the Actions tab to check, and read the returned log.
 
 ### Local
 ```bash
 pip install -r requirements.txt
 cp .env.example .env   # fill in, then export the variables
-python -m anchorline check
+python -m anchorline check   # tests Alpaca, Claude, email and the database
 python -m anchorline tick
 uvicorn dashboard.app:app --reload
 python -m pytest -q    # offline simulation of the whole loop

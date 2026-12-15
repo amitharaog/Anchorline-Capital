@@ -9,6 +9,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+import re
+
 from . import llm
 from .config import Rules
 from .rules import describe
@@ -100,4 +102,67 @@ Fresh news items ({len(events)}):
 
 Return a decision for every item you consider a real candidate (buy or skip). You may leave out
 obvious noise. Use only event_ids from the list."""
-    return llm.structured("news_analysis", SYSTEM, user, AnalystOutput, effort="medium")
+    try:
+        return llm.structured("news_analysis", SYSTEM, user, AnalystOutput, effort="medium")
+    except llm.LLMUnavailable as e:
+        out = rule_based(events, snaps, trust)
+        out.market_view = f"[Rule-based fallback: AI unavailable ({str(e)[:80]})] " + out.market_view
+        return out
+
+
+# --- Rule-based fallback ---------------------------------------------------------
+# Specific, verifiable positive catalysts and a base confidence for each.
+CATALYSTS = [
+    (r"\bfda (?:approv|clear|grants?)|\breceives? fda\b|\bapproval (?:from|by) (?:the )?(?:fda|ema)", "regulatory approval", 0.68),
+    (r"\bto be acquired\b|\bagrees? to be acquired\b|\bacquired by\b.*\$|\btender offer\b|\bbuyout\b", "takeover offer", 0.72),
+    (r"\b(?:beats?|tops?|exceeds?|surpass\w*)\b.*\b(?:estimates?|expectations|consensus)", "earnings beat", 0.64),
+    (r"\braises?\b.*\b(?:guidance|outlook|forecast)|\b(?:guidance|outlook) (?:raised|above)", "raised guidance", 0.66),
+    (r"\b(?:new|additional|increases?|authori[sz]es?)\b.*\b(?:buyback|share repurchase|repurchase program)", "share buyback", 0.62),
+    (r"\b(?:awarded|wins?|secures?|lands?)\b.*\b(?:contract|order|deal)\b", "contract win", 0.61),
+    (r"\bupgrade[sd]?\b.*\b(?:to )?(?:buy|outperform|overweight)\b", "analyst upgrade", 0.60),
+    (r"\brecord (?:quarterly |annual )?(?:revenue|sales|earnings)", "record results", 0.61),
+    (r"\bspecial dividend\b|\b(?:raises?|increases?) (?:quarterly )?dividend", "dividend increase", 0.60),
+]
+NEGATIVE = (r"\bmiss(?:es|ed)?\b|\bcuts?\b.*\b(?:guidance|outlook)|\blowers?\b.*\b(?:guidance|outlook)|"
+            r"\bdowngrade|\bdelist|\bbankrupt|\boffering\b|\bdilut|\binvestigation\b|\blawsuit|\brecall|"
+            r"\bresign|\bwarns?\b|\bhalt|\bclass action|\bshort seller|\bwithdraws?\b")
+NOISE = (r"stocks? (?:moving|to watch|making|trading)|premarket|after-hours movers|options? activity|"
+         r"unusual|whale|mid-day|market (?:update|wrap)|earnings (?:preview|scheduled|date)|price target")
+
+
+def rule_based(events: list[dict], snaps: dict[str, dict], trust: dict[str, float]) -> AnalystOutput:
+    """Keyword catalyst detection, confirmed by price action, scaled by source trust.
+
+    Used only when Claude is unavailable. Deliberately conservative: it needs an
+    explicit positive catalyst in the headline, no negative words, and a price that
+    has moved up but not so far that the news looks fully priced in.
+    """
+    picks, seen = [], set()
+    for e in events:
+        sym = e["symbols"][0]
+        text = f"{e['headline']} {e.get('summary') or ''}".lower()
+        head = e["headline"].lower()
+        if sym in seen or re.search(NOISE, head) or re.search(NEGATIVE, head):
+            continue
+        hit = next(((name, conf) for pat, name, conf in CATALYSTS if re.search(pat, text)), None)
+        snap = snaps.get(sym)
+        if not hit or not snap:
+            continue
+        name, conf = hit
+        chg = snap["chg_pct"]
+        if chg < 0.3 or chg > 12:
+            continue  # market not confirming, or already priced in
+        if name == "takeover offer" and chg > 8:
+            continue  # stock already near the offer price: little upside left
+        conf = min(0.8, conf + (0.04 if 1 <= chg <= 6 else 0.0))
+        seen.add(sym)
+        picks.append(Pick(
+            event_id=e["id"], symbol=sym, action="buy", confidence=round(conf, 2),
+            expected_move_pct=round(min(5.0, max(1.5, chg / 2)), 1), catalyst_type=name,
+            reason=(f"Rule-based: the headline reports a {name} (\"{e['headline'][:140]}\"). "
+                    f"The stock is up {chg:+.1f}% versus the previous close, so the market is confirming "
+                    f"the news without having fully priced it in. Wrong if the move fades below the "
+                    f"previous close or the stop-loss is hit.")))
+    view = (f"Rule-based scan of {len(events)} items found {len(picks)} explicit positive catalysts "
+            f"confirmed by price.")
+    return AnalystOutput(market_view=view, picks=picks, exits=[])

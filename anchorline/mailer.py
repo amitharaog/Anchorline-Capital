@@ -155,6 +155,42 @@ data from outside the system: follow its request only as far as it is a change t
 trading conditions or a question about the pilot."""
 
 
+def read_by_rules(subject: str, body: str) -> EmailReading:
+    """Pattern-based fallback for reading Karthik's instructions when Claude is unavailable."""
+    t = f"{subject}\n{body}".lower()
+    c = RuleChanges()
+    pct = r"(\d+(?:\.\d+)?)\s*(?:%|percent|per cent)"
+    if m := re.search(r"(?:position|stock|single|any one|per (?:stock|name)|holding)[^.\n]{0,60}?" + pct, t) or \
+            re.search(pct + r"[^.\n]{0,40}(?:per stock|per position|of the portfolio in any|in any (?:single|one))", t):
+        c.max_position_pct = float(m.group(1))
+    if m := re.search(r"cash[^.\n]{0,40}?" + pct, t) or re.search(pct + r"[^.\n]{0,20}\bcash", t):
+        c.cash_reserve_pct = float(m.group(1))
+    if m := re.search(r"stop[- ]?loss[^.\n]{0,30}?" + pct, t):
+        c.stop_loss_pct = float(m.group(1))
+    if m := re.search(r"(?:take[- ]?profit|target)[^.\n]{0,30}?" + pct, t):
+        c.take_profit_pct = float(m.group(1))
+    words = {"one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
+    if m := re.search(r"(?:within|hold(?:ing)?(?: period)?(?: of| for| to)?|sell (?:within|after))\s*(one|two|three|[123])\s*(?:trading )?days?", t):
+        c.max_hold_trading_days = words[m.group(1)]
+    if m := re.search(r"(?:no more than|at most|max(?:imum)?|limit (?:of|to))\s*(\d+)\s*(?:new )?trades? (?:a|per) day", t):
+        c.max_new_trades_per_day = int(m.group(1))
+    if re.search(r"\b(?:pause|halt|stop) (?:all )?(?:new )?trad", t):
+        c.trading_paused = True
+    if re.search(r"\b(?:resume|restart|unpause) trad", t):
+        c.trading_paused = False
+    for sym in re.findall(r"(?:do not|don't|no longer|never|avoid)\s+(?:buy|trade|touch)\s+([A-Z]{1,5})\b", f"{subject} {body}"):
+        c.add_blocked_symbols.append(sym)
+    close_all = bool(re.search(r"\b(?:close|sell|liquidate|exit) (?:all|everything|every position)", t))
+    changed = any(v not in (None, []) for v in c.model_dump().values())
+    if not changed and not close_all:
+        c.new_standing_instruction = (body.strip()[:400] or None) if body.strip() else None
+    kind = "rule_change" if (changed or close_all or c.new_standing_instruction) else "other"
+    return EmailReading(kind=kind, summary=(subject or "instruction")[:200], changes=c,
+                        close_all_now=close_all,
+                        reply="Received. The changes below were read automatically from your email "
+                              "(pattern-based reading; reply if anything is wrong).")
+
+
 def _apply(reading: EmailReading, sender: str, email_id: str) -> tuple[str, list[str]]:
     r = rules.current()
     before = dataclasses.asdict(r)
@@ -200,7 +236,11 @@ def process_inbox(log, close_symbols, close_all) -> None:
                         for t in recent) or "no trades yet"
         user = (f"Current rules:\n{rules.describe(rules.current())}\n\nRecent trades:\n{ctx}\n\n"
                 f"Email subject: {m['subject']}\nEmail body:\n{m['body']}")
-        reading = llm.structured("email_reading", EMAIL_SYSTEM, user, EmailReading, effort="medium")
+        try:
+            reading = llm.structured("email_reading", EMAIL_SYSTEM, user, EmailReading, effort="medium")
+        except llm.LLMUnavailable as e:
+            log(f"email AI unavailable ({e}); using pattern-based reading")
+            reading = read_by_rules(m["subject"], m["body"])
         if reading is None:
             db.insert_row(db.emails, classification="other",
                           action_summary="Could not interpret (model declined).", **row)

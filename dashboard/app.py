@@ -108,6 +108,30 @@ def api_trades():
     return JSONResponse(json.loads(json.dumps(metrics.all_trades(), default=str)))
 
 
+@app.api_route("/tick", methods=["GET", "POST"])
+def run_tick(request: Request):
+    """One pass of the autonomous loop. Called every 15 minutes by the scheduler.
+
+    Safe to expose: every step is idempotent, and calls closer than 4 minutes
+    apart are skipped, so extra calls cannot make the system trade more.
+    """
+    import os
+    import time
+
+    tok = request.headers.get("x-vercel-oidc-token")
+    if tok:  # lets the AI Gateway authenticate as this Vercel project
+        os.environ["VERCEL_OIDC_TOKEN"] = tok
+    now = time.time()
+    last = db.kv_get("tick:last_start") or 0
+    if now - float(last) < 240 and request.query_params.get("force") != os.environ.get("TICK_FORCE_KEY", "\0"):
+        return {"ok": True, "skipped": f"last tick {int(now - float(last))}s ago"}
+    db.kv_set("tick:last_start", now)
+    from anchorline.engine import tick
+    ok = tick()
+    last_run = db.one(select(db.runs).order_by(desc(db.runs.c.id)).limit(1))
+    return {"ok": ok, "log": (last_run or {}).get("log", "").splitlines()[-40:]}
+
+
 @app.get("/healthz")
 def healthz():
     last = db.one(select(db.runs).order_by(desc(db.runs.c.id)).limit(1))

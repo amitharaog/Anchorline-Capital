@@ -77,7 +77,7 @@ Mail from anyone else is logged, shown on the dashboard and in the report, and n
 Keys are stored as environment variables on the Vercel project (Settings → Environment Variables):
 `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY` (paper), `DATABASE_URL` (Neon Postgres), `SYSTEM_EMAIL`,
 `SYSTEM_EMAIL_PASSWORD` (a Gmail **App Password**, not the account password), `SEC_USER_AGENT`,
-`DASHBOARD_URL`, optionally `ANTHROPIC_API_KEY` and `FAMILIES_JSON`. Vercel's FastAPI preset serves
+`DASHBOARD_URL`, optionally an AI key (`ANTHROPIC_API_KEY`, or a free `GEMINI_API_KEY` from Google AI Studio) and `FAMILIES_JSON`. Vercel's FastAPI preset serves
 `app.py`; the GitHub workflow `pilot-tick` only calls `/tick` and needs no secrets. Run it once by
 hand from the Actions tab to check, and read the returned log.
 

@@ -38,7 +38,9 @@ def provider() -> str | None:
         return None
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
-    if _gateway_token():
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"  # free tier from Google AI Studio, no card needed
+    if _gateway_token() and os.environ.get("USE_AI_GATEWAY", "1") == "1":
         return "gateway"
     return None
 
@@ -48,6 +50,8 @@ def available() -> bool:
 
 
 def model() -> str:
+    if provider() == "gemini":
+        return os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
     if provider() == "gateway":
         return os.environ.get("GATEWAY_MODEL", "anthropic/claude-haiku-5.5")
     return config.ANTHROPIC_MODEL
@@ -58,13 +62,15 @@ def client() -> anthropic.Anthropic:
     p = provider()
     if p == "anthropic":
         return anthropic.Anthropic(max_retries=3, timeout=240.0)
-    if p == "gateway":
+    if p in ("gateway",):
         return anthropic.Anthropic(api_key=_gateway_token(), base_url=GATEWAY_URL,
                                    max_retries=3, timeout=240.0)
     raise LLMUnavailable("no Claude credentials configured")
 
 
 def _prices() -> tuple[float, float, float]:
+    if provider() == "gemini":
+        return 0.0, 0.0, 0.0  # free tier
     if provider() == "gateway" and "haiku-5.5" in model():
         return 0.10, 0.50, 0.01
     return config.LLM_INPUT_PRICE_PER_M, config.LLM_OUTPUT_PRICE_PER_M, config.LLM_CACHE_READ_PRICE_PER_M
@@ -92,6 +98,48 @@ def _extract_json(text: str) -> str:
     return text[start:end + 1] if start >= 0 and end > start else text
 
 
+class _Usage:
+    def __init__(self, meta: dict):
+        self.input_tokens = meta.get("promptTokenCount", 0)
+        self.output_tokens = meta.get("candidatesTokenCount", 0) + meta.get("thoughtsTokenCount", 0)
+        self.cache_read_input_tokens = meta.get("cachedContentTokenCount", 0)
+
+
+class _Resp:
+    def __init__(self, usage, model_name):
+        self.usage, self.model = usage, model_name
+
+
+def _gemini(purpose: str, system: str, user: str, schema: type[T], max_tokens: int) -> T | None:
+    import requests
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model()}:generateContent")
+    body = {
+        "systemInstruction": {"parts": [{"text": system + "\n\nReply with ONLY one JSON object that "
+                                         "validates against this JSON Schema:\n" +
+                                         json.dumps(schema.model_json_schema())}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": max_tokens},
+    }
+    try:
+        r = requests.post(url, json=body, timeout=180,
+                          headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+    except requests.RequestException as e:
+        raise LLMUnavailable(f"gemini connection failed: {e}")
+    if r.status_code in (400, 401, 403, 404, 429) or r.status_code >= 500:
+        raise LLMUnavailable(f"gemini error {r.status_code}: {r.text[:200]}")
+    r.raise_for_status()
+    data = r.json()
+    _log_usage(purpose, _Resp(_Usage(data.get("usageMetadata", {})), model()))
+    cands = data.get("candidates") or []
+    if not cands or cands[0].get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"):
+        return None
+    text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+    try:
+        return schema.model_validate_json(_extract_json(text))
+    except ValidationError as e:
+        raise LLMUnavailable(f"gemini returned invalid JSON: {str(e)[:200]}")
+
+
 def structured(purpose: str, system: str, user: str, schema: type[T],
                effort: str = "medium", max_tokens: int = 16000) -> T | None:
     """One Claude call returning a validated `schema` instance, or None on refusal.
@@ -99,6 +147,8 @@ def structured(purpose: str, system: str, user: str, schema: type[T],
     Raises LLMUnavailable when no credentials exist or the provider refuses service
     (e.g. credits exhausted), so the caller can fall back to rules.
     """
+    if provider() == "gemini":
+        return _gemini(purpose, system, user, schema, max_tokens)
     c = client()
     try:
         if provider() == "anthropic":

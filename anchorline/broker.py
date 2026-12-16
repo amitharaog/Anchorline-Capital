@@ -106,6 +106,11 @@ def submit_stop_sell(symbol: str, qty: float, stop_price: float) -> dict:
         "time_in_force": "gtc", "stop_price": f"{stop_price:.2f}"})
 
 
+def replace_stop(order_id: str, stop_price: float) -> dict:
+    """Move a live stop order (a bracket's stop leg or our protective stop) to a new level."""
+    return trading("PATCH", f"/v2/orders/{order_id}", json={"stop_price": f"{stop_price:.2f}"})
+
+
 def order_by_client_id(client_order_id: str) -> dict | None:
     try:
         return trading("GET", "/v2/orders:by_client_order_id",

@@ -232,6 +232,66 @@ def reconcile(r: rules.Rules, market_open: bool, log) -> None:
             close_trade(newest[0], "cash went below zero: selling the newest position", log)
 
 
+# --- Lock in gains ---------------------------------------------------------------
+def _live_stops(orders: list[dict]) -> dict[str, dict]:
+    """symbol -> the live sell-stop order protecting it (bracket leg or our own stop)."""
+    out = {}
+    for o in orders:
+        for x in [o] + list(o.get("legs") or []):
+            if x.get("side", "sell") == "sell" and x.get("type") in ("stop", "stop_limit") \
+                    and x.get("status") in LIVE_ORDER:
+                out[x.get("symbol") or o.get("symbol")] = x
+    return out
+
+
+def new_stop_level(entry: float, high: float, current_stop: float) -> float | None:
+    """The raised stop for a position, or None if it should stay where it is.
+
+    up >= LOCK_GAIN_AT_PCT -> stop at entry + buffer (break-even: a winner cannot become a loser)
+    up >= TRAIL_FROM_PCT   -> stop TRAIL_PCT below the highest price seen (locks in more)
+    Never lowers a stop."""
+    gain = (high / entry - 1) * 100
+    target = None
+    if gain >= config.TRAIL_FROM_PCT:
+        target = max(high * (1 - config.TRAIL_PCT / 100), entry * (1 + config.LOCK_GAIN_BUFFER_PCT / 100))
+    elif gain >= config.LOCK_GAIN_AT_PCT:
+        target = entry * (1 + config.LOCK_GAIN_BUFFER_PCT / 100)
+    if target is None or target <= current_stop * 1.001:
+        return None
+    return round(target, 2)
+
+
+def lock_in_gains(log) -> None:
+    """Raise stop-losses on winning positions. Runs while the market is open."""
+    trades = db.rows(select(db.trades).where(db.trades.c.status == "open"))
+    if not trades:
+        return
+    held = {p["symbol"]: p for p in broker.positions()}
+    stops = _live_stops(broker.open_orders())
+    for t in trades:
+        p, o = held.get(t["symbol"]), stops.get(t["symbol"])
+        if not p or not o or not t["entry_price"]:
+            continue
+        price = float(p.get("current_price") or 0)
+        k = f"high:{t['id']}"
+        high = max(price, float(db.kv_get(k) or 0))
+        db.kv_set(k, high)
+        current = float(o.get("stop_price") or t["stop_price"] or 0)
+        level = new_stop_level(t["entry_price"], high, current)
+        if level is None or level >= price * 0.997:
+            continue  # nothing to raise, or so close to the price it would sell on noise
+        try:
+            new = broker.replace_stop(o["id"], level)
+        except broker.BrokerError as e:
+            log(f"lock-in: could not raise {t['symbol']} stop: {e}")
+            continue
+        db.execute(update(db.trades).where(db.trades.c.id == t["id"]).values(stop_price=level))
+        gain = (price / t["entry_price"] - 1) * 100
+        what = "trailing" if (high / t["entry_price"] - 1) * 100 >= config.TRAIL_FROM_PCT else "break-even"
+        log(f"lock-in ({what}): {t['symbol']} up {gain:+.1f}%, stop ${current:.2f} -> ${level:.2f}"
+            f"{' (order ' + str(new.get('id'))[:8] + ')' if isinstance(new, dict) else ''}")
+
+
 # --- Entry filters ------------------------------------------------------------
 def quote_problem(raw: dict) -> str | None:
     """Reject stale or wide quotes: buying on an old price is buying blind."""
@@ -280,7 +340,8 @@ def stopped_out_recently() -> set[str]:
     since = datetime.now(timezone.utc) - timedelta(days=config.STOP_COOLDOWN_DAYS + 2)
     rows = db.rows(select(db.trades.c.symbol, db.trades.c.exit_reason).where(
         db.trades.c.status == "closed", db.trades.c.exit_time >= since))
-    return {r["symbol"] for r in rows if "stop" in (r["exit_reason"] or "").lower()}
+    return {r["symbol"] for r in rows if "stop-loss" in (r["exit_reason"] or "").lower()
+            or "stop level already breached" in (r["exit_reason"] or "").lower()}
 
 
 def traded_event_ids() -> set[str]:

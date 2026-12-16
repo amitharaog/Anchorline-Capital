@@ -46,7 +46,8 @@ See [GUARDRAILS.md](GUARDRAILS.md): about 40 failure scenarios (orders, broker, 
 infrastructure, market risk), the guardrail for each one, and the risk that is left. In short: the
 broker itself enforces no-margin, no-shorting and a stop-loss on every position. Each tick reconciles
 the broker against the records (orphan, short and unprotected positions, stuck orders). Circuit breakers
-stop new buying after a 2.5% down day or a 6% drawdown. Alerts appear on the dashboard and at
+stop new buying after a 2.5% down day or a 6% drawdown. Lock-in gains moves a winner's stop to break-even
+at +2% and trails it 2% below the high from +4%. Alerts appear on the dashboard and at
 `/healthz`, and critical ones are emailed.
 
 ### Which AI, and what happens without it

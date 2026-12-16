@@ -100,6 +100,7 @@ Code: `anchorline/guardrails.py` (account checks, circuit breakers, reconciliati
 | F1 | A bad day | Portfolio down ≥ 2.5% vs. yesterday's close → **no new entries for the rest of the day**, and a critical alert. | Open positions stay, with their stops. |
 | F2 | A bad week | Equity ≥ 6% below $100k → entries **paused** through the rules until Karthik replies "resume trading". After resuming, it trips again only after a further 3% fall. | None of note. |
 | F3 | Implausible account data (equity 0, or 3× start) | No sizing is done on it; an alert is raised. | None of note. |
+| F5 | A winner turns into a loser | **Lock in gains:** at +2% the broker-held stop moves up to the buy price (+0.2% for costs). From +4% it trails 2% below the highest price seen. Stops only ever move up. A sale through a raised stop is labelled "gain locked in" and does not trigger the re-buy cooldown. Tested. | A gap below the raised stop (overnight news) can still give back more. |
 | F4 | Correlated bets (e.g. 8 biotech names on one FDA day) | At most 8 new trades a day and 10 open positions. | No sector cap. Each name is limited to 10%, but a sector could reach about 80%. |
 
 ## Operational notes

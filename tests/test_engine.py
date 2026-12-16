@@ -62,7 +62,7 @@ def env(monkeypatch, tmp_path):
                                 "legs": [{"id": oid + "tp", "type": "limit", "status": "new", "side": "sell",
                                           "symbol": symbol},
                                          {"id": oid + "sl", "type": "stop", "status": "held", "side": "sell",
-                                          "symbol": symbol}]}
+                                          "symbol": symbol, "stop_price": stop_loss}]}
         return state["orders"][oid]
 
     def close_position(symbol):
@@ -115,6 +115,16 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(broker, "closed_orders", lambda sym, after=None: [])
     monkeypatch.setattr(broker, "submit_stop_sell", stop_sell)
     monkeypatch.setattr(broker, "order_by_client_id", by_cid)
+
+    def replace_stop(oid, stop_price):
+        for o in state["orders"].values():
+            for x in [o] + list(o.get("legs") or []):
+                if x["id"] == oid:
+                    x["stop_price"] = stop_price
+                    state.setdefault("replaced", []).append((x.get("symbol"), stop_price))
+                    return x
+        raise broker.BrokerError("404")
+    monkeypatch.setattr(broker, "replace_stop", replace_stop)
     monkeypatch.setattr(broker, "configure_account", lambda: {"no_shorting": True, "max_margin_multiplier": "1"})
     monkeypatch.setattr(broker, "last_price", lambda snap: (snap.get("latestTrade") or {}).get("p"))
     monkeypatch.setattr(broker, "snapshots", snapshots)
@@ -445,3 +455,35 @@ def test_news_must_name_the_company():
     assert mentions(e, "AAPL", "Apple Inc. Common Stock")
     assert not mentions(e, "LMT", "Lockheed Martin Corporation Common Stock")
     assert mentions({"source": "sec:8-K", "headline": "8-K", "summary": ""}, "XYZ", None)
+
+
+def test_lock_in_gains_moves_stop_up_never_down(env):
+    state, engine, db = env
+    from sqlalchemy import select
+    engine.tick()                                   # buy ACME @50 (stop 48), BETA @20
+    state["now"] = datetime(2026, 12, 15, 10, 15)
+    engine.tick()                                   # fills synced
+    stop = lambda: db.one(select(db.trades).where(db.trades.c.symbol == "ACME"))["stop_price"]
+    assert stop() == 48.0
+    state["prices"]["ACME"] = 51.0                  # +2%: break-even stop
+    state["now"] = datetime(2026, 12, 15, 10, 30)
+    engine.tick()
+    assert stop() == pytest.approx(50.10)
+    state["prices"]["ACME"] = 53.0                  # +6%: trail 2% under the high
+    state["now"] = datetime(2026, 12, 15, 10, 45)
+    engine.tick()
+    assert stop() == pytest.approx(51.94)
+    state["prices"]["ACME"] = 52.2                  # pulls back: stop stays put
+    state["now"] = datetime(2026, 12, 15, 11, 0)
+    engine.tick()
+    assert stop() == pytest.approx(51.94)
+    assert ("ACME", 51.94) in state["replaced"]
+    assert not any(sym == "BETA" for sym, _ in state.get("replaced", []))  # flat: untouched
+
+
+def test_new_stop_level_rules():
+    from anchorline.guardrails import new_stop_level
+    assert new_stop_level(100, 101, 96) is None            # +1%: no change
+    assert new_stop_level(100, 102, 96) == 100.2            # +2%: break-even
+    assert new_stop_level(100, 110, 96) == 107.8            # +10%: trail 2% under the high
+    assert new_stop_level(100, 102, 107.8) is None          # never lowers

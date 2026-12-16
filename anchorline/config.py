@@ -88,6 +88,15 @@ LLM_DAILY_BUDGET_USD = float(_env("LLM_DAILY_BUDGET_USD", "3"))     # then rule-
 TICK_TIME_BUDGET_S = int(_env("TICK_TIME_BUDGET_S", "200"))         # Vercel kills at 300 s
 MAX_REPLIES_PER_SENDER_PER_DAY = 10
 
+# Lock in gains: once a position is up LOCK_GAIN_AT_PCT, its stop-loss moves up to the
+# buy price (+ a little for costs), so a winner cannot turn into a loser. From
+# TRAIL_FROM_PCT up, the stop follows the highest price seen, TRAIL_PCT below it.
+# Stops only ever move up.
+LOCK_GAIN_AT_PCT = float(_env("LOCK_GAIN_AT_PCT", "2"))
+LOCK_GAIN_BUFFER_PCT = float(_env("LOCK_GAIN_BUFFER_PCT", "0.2"))
+TRAIL_FROM_PCT = float(_env("TRAIL_FROM_PCT", "4"))
+TRAIL_PCT = float(_env("TRAIL_PCT", "2"))
+
 
 # --- Hard ceilings: no email can push the rules past these ------------------
 HARD_MAX_POSITION_PCT = 25.0

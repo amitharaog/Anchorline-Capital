@@ -126,9 +126,12 @@ def sync_trades(log) -> None:
                     sold = o if o["status"] == "filled" else None
                 sold = sold or _sold_at_broker(t)
                 if sold:
+                    px = float(sold["filled_avg_price"])
+                    is_stop = sold.get("type") in ("stop", "stop_limit", "trailing_stop")
                     kind = t.get("exit_reason") or (
                         "take-profit target hit" if sold.get("type") == "limit"
-                        else "stop-loss hit" if sold.get("type") in ("stop", "stop_limit", "trailing_stop")
+                        else "gain locked in: raised stop hit" if is_stop and px >= (t["entry_price"] or 0)
+                        else "stop-loss hit" if is_stop
                         else "sold")
                     _mark_closed(t, float(sold["filled_avg_price"]), _ts(sold.get("filled_at")), kind, log)
                     db.kv_set(f"vanished:{t['id']}", None)
@@ -478,6 +481,7 @@ def tick() -> bool:
 
         if clk["is_open"]:
             phase("forced exits", lambda: forced_exits(r, clk, log))
+            phase("lock in gains", lambda: guardrails.lock_in_gains(log))
             r = rules.current()  # a breaker may pause trading
             block = None if _in_pilot(today) else "outside the pilot window"
             block = block or phase("entry checks", lambda: guardrails.entry_block(r, clk, log),

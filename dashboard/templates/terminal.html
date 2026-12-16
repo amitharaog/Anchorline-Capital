@@ -310,9 +310,9 @@ function render(d) {
     const bar = `<div style="position:relative;height:8px;background:var(--grid);border-radius:2px;margin:2px 0">
       <div style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--axis)"></div>
       <div style="position:absolute;top:0;bottom:0;${p.upl >= 0 ? "left:50%" : "right:50%"};width:${w}%;background:${col};border-radius:${p.upl >= 0 ? "0 4px 4px 0" : "4px 0 0 4px"}"></div></div>`;
-    return `<tr title="${esc(p.headline)}"><td><span class="sym">${p.symbol}</span>${p.pending ? ' <span class="tag">filling</span>' : ""}<br><span class="dim">${p.weight_pct.toFixed(1)}% · sell by ${p.sell_by || "—"}</span></td>
-      <td class="n">${p.qty} · ${usd(p.entry)} → ${usd(p.price)}<br><span class="dim">stop ${usd(p.stop)} · target ${usd(p.target)}</span></td>
-      <td>${bar}<span>${sUsd(p.upl)} (${sPct(p.upl_pct)})</span></td></tr>`;
+    return `<tr title="${esc(p.headline)}"><td style="white-space:normal"><span class="sym">${p.symbol}</span>${p.pending ? ' <span class="tag">filling</span>' : ""}<br><span class="dim">${p.weight_pct.toFixed(1)}% · sell by ${p.sell_by || "—"}</span></td>
+      <td class="n">${p.qty} · ${usd(p.entry)} → ${usd(p.price)}<br><span class="dim">stop ${usd(p.stop)}<br>target ${usd(p.target)}</span></td>
+      <td>${bar}<span>${sUsd(p.upl)}</span><br><span class="dim">${sPct(p.upl_pct)}</span></td></tr>`;
   }).join("") : `<tr><td colspan="5" class="dim">No open positions</td></tr>`;
 
   $("#tape tbody").innerHTML = d.tape.length ? d.tape.map(t => `<tr title="${esc(t.note)}"><td class="dim">${istShort(t.t)}</td>

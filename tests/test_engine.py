@@ -112,6 +112,16 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(broker, "close_position", close_position)
     monkeypatch.setattr(broker, "cancel_order", lambda oid: None)
     monkeypatch.setattr(broker, "open_orders", open_orders)
+
+    def live_orders(symbol=None):  # flattened like the real one, incl. 'held' stop legs
+        out = []
+        for o in state["orders"].values():
+            for x in [o] + list(o.get("legs") or []):
+                if x.get("status") in ("new", "held") and x.get("side") == "sell" \
+                        and (symbol is None or x.get("symbol") == symbol):
+                    out.append({**x, "legs": []})
+        return out
+    monkeypatch.setattr(broker, "live_orders", live_orders)
     monkeypatch.setattr(broker, "closed_orders", lambda sym, after=None: [])
     monkeypatch.setattr(broker, "submit_stop_sell", stop_sell)
     monkeypatch.setattr(broker, "order_by_client_id", by_cid)

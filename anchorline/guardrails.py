@@ -141,7 +141,7 @@ def entry_block(r: rules.Rules, clk: dict, log) -> str | None:
 # --- Reconciliation -------------------------------------------------------------
 OPEN_STATES = ("submitting", "pending", "open", "closing")
 LIVE_ORDER = ("new", "accepted", "held", "partially_filled", "pending_new", "accepted_for_bidding",
-              "pending_replace", "replaced")
+              "pending_replace")
 
 
 def _protected_symbols(orders: list[dict]) -> set[str]:
@@ -162,7 +162,7 @@ def reconcile(r: rules.Rules, market_open: bool, log) -> None:
     for t in trades:
         by_sym.setdefault(t["symbol"], []).append(t)
     held = {p["symbol"]: p for p in broker.positions()}
-    orders = broker.open_orders()
+    orders = broker.live_orders()
     protected = _protected_symbols(orders)
     now = datetime.now(timezone.utc)
 
@@ -267,7 +267,7 @@ def lock_in_gains(log) -> None:
     if not trades:
         return
     held = {p["symbol"]: p for p in broker.positions()}
-    stops = _live_stops(broker.open_orders())
+    stops = _live_stops(broker.live_orders())
     for t in trades:
         p, o = held.get(t["symbol"]), stops.get(t["symbol"])
         if not p or not o or not t["entry_price"]:

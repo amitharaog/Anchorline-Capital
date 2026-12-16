@@ -145,6 +145,30 @@ def open_orders(symbol: str | None = None) -> list[dict]:
     return trading("GET", "/v2/orders", params=params)
 
 
+LIVE = ("new", "accepted", "held", "partially_filled", "pending_new", "accepted_for_bidding",
+        "pending_replace")
+
+
+def live_orders(symbol: str | None = None) -> list[dict]:
+    """Every live order, flattened, INCLUDING bracket stop legs.
+
+    Alpaca's status=open listing leaves out a bracket's stop leg while it is 'held'
+    (it only shows the take-profit leg), so this reads recent orders of any status
+    and pulls out the live legs."""
+    from datetime import datetime, timedelta, timezone
+    params = {"status": "all", "nested": "true", "limit": 500, "direction": "desc",
+              "after": (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    if symbol:
+        params["symbols"] = symbol
+    out, seen = [], set()
+    for o in trading("GET", "/v2/orders", params=params) or []:
+        for x in [o] + list(o.get("legs") or []):
+            if x.get("status") in LIVE and x["id"] not in seen:
+                seen.add(x["id"])
+                out.append({**x, "symbol": x.get("symbol") or o.get("symbol"), "legs": []})
+    return out
+
+
 def cancel_order(order_id: str) -> None:
     try:
         trading("DELETE", f"/v2/orders/{order_id}")
@@ -155,14 +179,12 @@ def cancel_order(order_id: str) -> None:
 
 
 def close_position(symbol: str) -> dict | None:
-    """Cancel the symbol's open orders (bracket legs), then sell the whole position."""
-    for o in open_orders(symbol):
+    """Cancel the symbol's live orders (both bracket legs, including a 'held' stop), then
+    sell the whole position. Shares reserved by a live stop cannot be sold otherwise."""
+    for o in live_orders(symbol):
         cancel_order(o["id"])
-        for leg in o.get("legs") or []:
-            if leg.get("status") in ("new", "accepted", "held", "partially_filled", "pending_new"):
-                cancel_order(leg["id"])
     for _ in range(10):
-        if not open_orders(symbol):
+        if not live_orders(symbol):
             break
         time.sleep(1)
     try:

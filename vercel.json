@@ -3,6 +3,12 @@
   "functions": { "app.py": { "maxDuration": 300 } },
   "crons": [
     { "path": "/tick", "schedule": "0 12 * * 1-5" },
-    { "path": "/tick", "schedule": "0 19 * * 1-5" }
+    { "path": "/tick", "schedule": "0 14 * * 1-5" },
+    { "path": "/tick", "schedule": "0 15 * * 1-5" },
+    { "path": "/tick", "schedule": "0 16 * * 1-5" },
+    { "path": "/tick", "schedule": "0 17 * * 1-5" },
+    { "path": "/tick", "schedule": "0 18 * * 1-5" },
+    { "path": "/tick", "schedule": "0 19 * * 1-5" },
+    { "path": "/tick", "schedule": "0 20 * * 1-5" }
   ]
 }

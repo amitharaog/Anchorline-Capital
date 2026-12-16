@@ -74,6 +74,11 @@ ceilings (e.g. max 25% per stock, 3-day hold, ≥2% cash). The system replies wi
 Mail from anyone else is logged, shown on the dashboard and in the report, and never acted on.
 
 ### Dashboard
+
+![Terminal view](docs/terminal-preview.png)
+
+The `/terminal` view is a live trading-terminal style screen on the same data (refreshes every 30 s).
+
 - `/karthik` — every trade with its reason and news link, costs per day, rules and history, emails,
   source trust, ideas that were rejected and why, run logs.
 - `/family/F01` … `/family/F14` — one family's share of the pool (the split is illustrative; set
